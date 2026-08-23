@@ -16,11 +16,24 @@ class QuestionGenerator:
 
     def __init__(self):
         settings = get_settings()
-        self.client = OpenAI(
-            api_key=settings.deepseek_api_key,
-            base_url=settings.deepseek_base_url,
-        )
         self.model = settings.deepseek_model
+        self._client: OpenAI | None = None
+
+    @property
+    def client(self) -> OpenAI:
+        """Built on first use.
+
+        Constructing OpenAI() with an empty api_key raises, so building it in
+        __init__ meant a deployment without a DeepSeek key crashed at start-up
+        instead of falling back to the default questions.
+        """
+        if self._client is None:
+            settings = get_settings()
+            self._client = OpenAI(
+                api_key=settings.deepseek_api_key,
+                base_url=settings.deepseek_base_url,
+            )
+        return self._client
 
     async def generate(self, context: BusinessContext) -> list[dict[str, Any]]:
         """Generate questions based on business context.

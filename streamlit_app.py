@@ -156,9 +156,11 @@ def step1_initial_input():
                     generator = st.session_state.question_generator
                     questions = asyncio.run(
                         generator.generate(
-                            product=product,
-                            target=target,
-                            location="Algeria",
+                            BusinessContext(
+                                product=product,
+                                target=target,
+                                location="Algeria",
+                            )
                         )
                     )
                     st.session_state.questions = questions
