@@ -28,6 +28,9 @@ class SearchCriteria(BaseModel):
     wilayas: list[str] = Field(default_factory=list)
     practice_type: Optional[str] = None  # private, public, both
 
+    max_pages_per_query: int = Field(default=3, ge=1, le=3)
+    max_results_per_query: int = Field(default=60, ge=1, le=60)
+
     # Additional filters
     min_rating: Optional[float] = None
     min_reviews: Optional[int] = None

@@ -1,26 +1,31 @@
-"""Search session management."""
+"""Durable SQLite sessions, checkpointed at completed-query boundaries."""
 
+import json
+import os
+import sqlite3
 import uuid
-from typing import Optional
+from contextlib import contextmanager
+from pathlib import Path
+
+from filelock import FileLock
 
 from ..models import Lead, SearchStatus
 from ..models.search_criteria import SearchCriteria, SearchJob
 
 
 class SearchSession:
-    """Manages a single search session."""
-
     def __init__(self, criteria: SearchCriteria):
-        self.search_id = str(uuid.uuid4())[:8]
+        self.search_id = str(uuid.uuid4())
         self.criteria = criteria
         self.status = SearchStatus.PENDING
         self.leads: list[Lead] = []
+        self.raw_leads: list[Lead] = []
+        self.completed_queries: set[tuple[str, str]] = set()
         self.progress = 0
-        self.current_wilaya: Optional[str] = None
-        self.error_message: Optional[str] = None
+        self.current_wilaya: str | None = None
+        self.error_message: str | None = None
 
     def to_job(self) -> SearchJob:
-        """Convert to SearchJob model."""
         return SearchJob(
             search_id=self.search_id,
             status=self.status,
@@ -33,57 +38,106 @@ class SearchSession:
             error_message=self.error_message,
         )
 
-    def start(self) -> None:
-        """Mark session as processing."""
+    def start(self):
         self.status = SearchStatus.PROCESSING
+        self.error_message = None
 
-    def update_progress(self, wilaya: str, wilaya_index: int) -> None:
-        """Update progress for current wilaya."""
+    def update_progress(self, wilaya, wilaya_index):
         self.current_wilaya = wilaya
-        total = len(self.criteria.wilayas)
-        if total > 0:
-            self.progress = int((wilaya_index / total) * 100)
+        total = len(set(self.criteria.wilayas)) * len(set(self.criteria.specialties))
+        self.progress = int(100 * len(self.completed_queries) / total) if total else 0
 
-    def add_leads(self, new_leads: list[Lead]) -> None:
-        """Add leads to session."""
-        self.leads.extend(new_leads)
-
-    def complete(self) -> None:
-        """Mark session as completed."""
+    def complete(self):
         self.status = SearchStatus.COMPLETED
         self.progress = 100
         self.current_wilaya = None
 
-    def fail(self, error: str) -> None:
-        """Mark session as failed."""
+    def fail(self, error):
         self.status = SearchStatus.FAILED
         self.error_message = error
 
+    def to_record(self):
+        return {
+            "version": 1,
+            "search_id": self.search_id,
+            "criteria": self.criteria.model_dump(mode="json"),
+            "status": self.status.value,
+            "leads": [lead.model_dump(mode="json") for lead in self.leads],
+            "raw_leads": [lead.model_dump(mode="json") for lead in self.raw_leads],
+            "completed_queries": sorted(self.completed_queries),
+            "progress": self.progress,
+            "current_wilaya": self.current_wilaya,
+            "error_message": self.error_message,
+        }
 
-class SessionStore:
-    """In-memory store for search sessions."""
-
-    def __init__(self):
-        self._sessions: dict[str, SearchSession] = {}
-
-    def create(self, criteria: SearchCriteria) -> SearchSession:
-        """Create a new session."""
-        session = SearchSession(criteria)
-        self._sessions[session.search_id] = session
+    @classmethod
+    def from_record(cls, record):
+        if record["version"] != 1:
+            raise ValueError("unsupported search-session version")
+        session = cls(SearchCriteria.model_validate(record["criteria"]))
+        session.search_id = str(uuid.UUID(record["search_id"]))
+        session.status = SearchStatus(record["status"])
+        session.leads = [Lead.model_validate(row) for row in record["leads"]]
+        session.raw_leads = [Lead.model_validate(row) for row in record["raw_leads"]]
+        session.completed_queries = {tuple(row) for row in record["completed_queries"]}
+        session.progress = record["progress"]
+        session.current_wilaya = record["current_wilaya"]
+        session.error_message = record["error_message"]
         return session
 
-    def get(self, search_id: str) -> Optional[SearchSession]:
-        """Get session by ID."""
-        return self._sessions.get(search_id)
 
-    def delete(self, search_id: str) -> None:
-        """Delete a session."""
-        self._sessions.pop(search_id, None)
+class SessionStore:
+    def __init__(self, path: Path | None = None):
+        self.path = path or Path(os.environ.get("LEAD_FINDER_SESSION_DB", "data/searches.sqlite3"))
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, payload TEXT NOT NULL)"
+            )
 
-    def list_all(self) -> list[SearchSession]:
-        """List all sessions."""
-        return list(self._sessions.values())
+    @contextmanager
+    def _connect(self):
+        connection = sqlite3.connect(self.path, timeout=10)
+        try:
+            connection.execute("PRAGMA synchronous=FULL")
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
+    def lock(self, search_id):
+        # Validate before building any filesystem path.
+        identifier = str(uuid.UUID(search_id))
+        return FileLock(str(self.path) + f".{identifier}.lock", timeout=0)
+
+    def create(self, criteria):
+        session = SearchSession(criteria)
+        self.save(session)
+        return session
+
+    def save(self, session):
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO sessions VALUES (?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+                (session.search_id, json.dumps(session.to_record())),
+            )
+
+    def get(self, search_id):
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT payload FROM sessions WHERE id=?", (search_id,)
+            ).fetchone()
+        return SearchSession.from_record(json.loads(row[0])) if row else None
+
+    def delete(self, search_id):
+        with self._connect() as connection:
+            connection.execute("DELETE FROM sessions WHERE id=?", (search_id,))
+
+    def list_all(self):
+        with self._connect() as connection:
+            rows = connection.execute("SELECT payload FROM sessions").fetchall()
+        return [SearchSession.from_record(json.loads(row[0])) for row in rows]
 
 
-# Global session store
 session_store = SessionStore()

@@ -1,7 +1,9 @@
 """Configuration management using pydantic-settings."""
 
 import os
+from decimal import Decimal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,7 +34,9 @@ class Settings(BaseSettings):
 
     # Google Maps API
     google_maps_api_key: str = ""
-    gmaps_requests_per_minute: int = 50
+    gmaps_requests_per_minute: int = Field(default=50, gt=0)
+    gmaps_search_price_per_1000: Decimal | None = Field(default=None, ge=0)
+    gmaps_details_price_per_1000: Decimal | None = Field(default=None, ge=0)
 
     # DeepSeek API
     deepseek_api_key: str = ""

@@ -77,5 +77,8 @@ downloads/
 
 # uv
 .python-version
-uv.lock
 .vercel
+
+# Durable local searches and generated demos
+data/
+outputs/
