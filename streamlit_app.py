@@ -25,7 +25,6 @@ from lead_finder.questions.templates import MEDICAL_SPECIALTIES  # noqa: E402
 
 st.set_page_config(
     page_title="Lead Finder",
-    page_icon="🔍",
     layout="wide",
 )
 
@@ -50,7 +49,7 @@ def check_password() -> bool:
     if st.session_state.authenticated:
         return True
 
-    st.title("🔍 Lead Finder")
+    st.title("Lead Finder")
     st.subheader("Login Required")
 
     with st.form("login_form"):
@@ -92,6 +91,7 @@ def reset_flow():
     st.session_state.questions = []
     st.session_state.answers = {}
     st.session_state.leads = []
+    st.session_state.pop("search_id", None)
 
 
 def get_default_questions() -> list[dict]:
@@ -245,7 +245,7 @@ def step2_clarifying_questions():
 
 def step3_search_progress():
     """Step 3: Execute search and show progress."""
-    st.header("Step 3: Searching...")
+    st.header("Step 3: Review and run")
 
     progress_bar = st.progress(0)
     status_text = st.empty()
@@ -273,8 +273,25 @@ def step3_search_progress():
     # Execute search
     orchestrator = st.session_state.orchestrator
 
+    identifier = st.session_state.get("search_id")
+    saved = orchestrator.get_session(identifier) if identifier else None
+    estimate = orchestrator.preflight(saved.criteria if saved else criteria,
+                                    completed=saved.completed_queries if saved else ())
+    st.write(f"{estimate['remaining_queries']} queries remaining · up to {estimate['maximum_requests']} provider requests")
+    if estimate["estimated_cost_upper_usd"] is None:
+        st.caption("Cost unknown. Set your current provider rates before a large search.")
+    else:
+        st.caption(f"Estimated upper cost: ${estimate['estimated_cost_upper_usd']} using your configured rates.")
+    if identifier:
+        st.code(identifier, language=None)
+        st.caption("Save this search ID to resume after reopening the app.")
+    if not st.button("Resume search" if identifier else "Start search", type="primary"):
+        return
+
     async def run_search():
-        session = await orchestrator.create_search(criteria)
+        session = saved or await orchestrator.create_search(criteria)
+        st.session_state.search_id = session.search_id
+        status_text.info(f"Search ID: {session.search_id}")
         async for update in orchestrator.execute_search(session):
             status = update.get("status")
             progress = update.get("progress", 0)
@@ -290,14 +307,15 @@ def step3_search_progress():
                 return session.leads
             elif status == "error":
                 st.error(update.get("message", "Search failed"))
-                return []
+                return None
         return session.leads
 
     try:
         leads = asyncio.run(run_search())
-        st.session_state.leads = leads
-        st.session_state.step = 4
-        st.rerun()
+        if leads is not None:
+            st.session_state.leads = leads
+            st.session_state.step = 4
+            st.rerun()
     except Exception as e:
         st.error(f"Error during search: {e}")
         if st.button("Back"):
@@ -379,7 +397,7 @@ def main():
     if not check_password():
         return
 
-    st.title("🔍 Lead Finder")
+    st.title("Lead Finder")
     st.caption("Find potential clients in Algeria")
 
     init_session_state()
@@ -402,6 +420,20 @@ def main():
     with st.sidebar:
         st.header("Lead Finder v1.0")
         st.caption("Pharmaceutical sales tool for Algeria")
+        identifier = st.text_input("Saved search ID")
+        if st.button("Open saved search"):
+            saved = st.session_state.orchestrator.get_session(identifier.strip())
+            if saved is None:
+                st.error("Search not found on this server.")
+            else:
+                st.session_state.search_id = saved.search_id
+                st.session_state.context = saved.criteria.context.model_dump()
+                st.session_state.answers = {**saved.criteria.raw_answers,
+                                            "wilayas": saved.criteria.wilayas,
+                                            "specialties": saved.criteria.specialties}
+                st.session_state.leads = saved.leads
+                st.session_state.step = 4 if saved.status.value == "completed" else 3
+                st.rerun()
         st.divider()
         if st.button("Logout"):
             st.session_state.authenticated = False

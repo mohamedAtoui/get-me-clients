@@ -1,116 +1,119 @@
-"""Main workflow orchestrator for lead finding."""
+"""Run bounded searches, committing leads and completion together after each query."""
 
-from typing import AsyncGenerator, Optional
+from typing import AsyncGenerator
+
+from filelock import Timeout
 
 from ..config import get_settings
 from ..exporters.excel import ExcelExporter
 from ..gatherers.google_maps import GoogleMapsGatherer
-from ..gatherers.registry import gatherer_registry
-from ..models import Lead, SearchCriteria
+from ..models import Lead, SearchStatus
 from ..processors.deduplicator import Deduplicator
 from ..processors.normalizer import PhoneNormalizer
 from ..processors.qualifier import LeadQualifier
+from .preflight import estimate_requests
 from .rate_limiter import RateLimiter
 from .session import SearchSession, session_store
 
 
 class LeadFinderOrchestrator:
-    """Coordinates the lead finding workflow."""
-
-    def __init__(self):
-        settings = get_settings()
-        self.rate_limiter = RateLimiter(settings.gmaps_requests_per_minute)
+    def __init__(self, *, store=None, gatherer=None):
+        self.settings = get_settings()
+        self.store = store or session_store
+        self.rate_limiter = RateLimiter(self.settings.gmaps_requests_per_minute)
         self.normalizer = PhoneNormalizer()
         self.deduplicator = Deduplicator()
         self.qualifier = LeadQualifier()
         self.exporter = ExcelExporter()
-
-        # Register gatherers
-        if settings.google_maps_api_key:
-            google_gatherer = GoogleMapsGatherer(
-                api_key=settings.google_maps_api_key,
-                rate_limiter=self.rate_limiter,
+        self.gatherer = gatherer
+        if self.gatherer is None and self.settings.google_maps_api_key:
+            self.gatherer = GoogleMapsGatherer(
+                api_key=self.settings.google_maps_api_key, rate_limiter=self.rate_limiter
             )
-            gatherer_registry.register("google_maps", google_gatherer)
 
-    async def create_search(self, criteria: SearchCriteria) -> SearchSession:
-        """Create a new search session."""
-        return session_store.create(criteria)
+    async def create_search(self, criteria):
+        if not criteria.wilayas or not criteria.specialties:
+            raise ValueError("select at least one wilaya and specialty")
+        return self.store.create(criteria)
 
-    async def execute_search(
-        self, session: SearchSession
-    ) -> AsyncGenerator[dict, None]:
-        """Execute the search and yield progress updates."""
-        session.start()
+    def preflight(self, criteria, *, completed=()):
+        return estimate_requests(
+            criteria,
+            completed=completed,
+            search_price=self.settings.gmaps_search_price_per_1000,
+            details_price=self.settings.gmaps_details_price_per_1000,
+        )
 
+    async def execute_search(self, session: SearchSession) -> AsyncGenerator[dict, None]:
         try:
-            all_leads: list[Lead] = []
-            wilayas = session.criteria.wilayas
-            specialties = session.criteria.specialties
-
-            gatherer = gatherer_registry.get("google_maps")
-            if not gatherer:
-                session.fail("Google Maps gatherer not configured")
-                yield {"status": "error", "message": "Google Maps API not configured"}
+            lock = self.store.lock(session.search_id)
+            lock.acquire()
+        except Timeout:
+            yield {"status": "error", "message": "This search is already running."}
+            return
+        try:
+            saved = self.store.get(session.search_id)
+            if saved is None:
+                raise ValueError("search not found")
+            session.__dict__.update(saved.__dict__)
+            if session.status == SearchStatus.COMPLETED:
+                yield {"status": "completed", "progress": 100, "leads_found": len(session.leads)}
                 return
-
-            # Search each wilaya
-            for idx, wilaya in enumerate(wilayas):
-                session.update_progress(wilaya, idx)
-                yield {
-                    "status": "processing",
-                    "progress": session.progress,
-                    "current_wilaya": wilaya,
-                    "leads_found": len(all_leads),
-                }
-
-                # Search each specialty in this wilaya
-                for specialty in specialties:
-                    leads = await gatherer.gather(
-                        specialty=specialty,
-                        city=wilaya,
-                        country="Algeria",
-                    )
-
-                    # Process leads
+            session.start()
+            self.store.save(session)
+            if self.gatherer is None:
+                raise RuntimeError("Google Maps API is not configured")
+            for wilaya in dict.fromkeys(session.criteria.wilayas):
+                for specialty in dict.fromkeys(session.criteria.specialties):
+                    key = (wilaya, specialty)
+                    if key in session.completed_queries:
+                        continue
+                    session.update_progress(wilaya, 0)
+                    self.store.save(session)
+                    yield {
+                        "status": "processing",
+                        "progress": session.progress,
+                        "current_wilaya": wilaya,
+                        "leads_found": len(session.raw_leads),
+                    }
+                    if isinstance(self.gatherer, GoogleMapsGatherer):
+                        self.gatherer.max_pages = session.criteria.max_pages_per_query
+                        self.gatherer.max_results = session.criteria.max_results_per_query
+                    # Failed or partial queries must never be checkpointed complete.
+                    leads: list[Lead] = await self.gatherer.gather(specialty, wilaya, "Algeria")
                     for lead in leads:
-                        lead.wilaya = wilaya
-                        lead.specialty = specialty
+                        lead.wilaya, lead.specialty = wilaya, specialty
                         if lead.phone:
                             lead.phone = self.normalizer.normalize(lead.phone)
-
-                    all_leads.extend(leads)
-
-            # Deduplicate
-            unique_leads = self.deduplicator.deduplicate(all_leads)
-
-            # Qualify leads
-            qualified_leads = self.qualifier.qualify_all(unique_leads)
-
-            # Sort by quality score
-            qualified_leads.sort(
-                key=lambda x: x.quality_score or 0,
-                reverse=True,
+                    session.raw_leads.extend(leads)
+                    session.completed_queries.add(key)
+                    session.update_progress(wilaya, 0)
+                    self.store.save(session)  # one transaction for results + completion
+            session.leads = self.qualifier.qualify_all(
+                self.deduplicator.deduplicate(session.raw_leads)
             )
-
-            session.leads = qualified_leads
+            session.leads.sort(key=lambda lead: lead.quality_score or 0, reverse=True)
             session.complete()
-
+            self.store.save(session)
             yield {
                 "status": "completed",
                 "progress": 100,
-                "leads_found": len(qualified_leads),
-                "leads": [lead.model_dump() for lead in qualified_leads],
+                "leads_found": len(session.leads),
+                "leads": [lead.model_dump() for lead in session.leads],
             }
+        except Exception as error:
+            session.fail(str(error))
+            self.store.save(session)
+            yield {"status": "error", "message": str(error), "search_id": session.search_id}
+        finally:
+            try:
+                if isinstance(self.gatherer, GoogleMapsGatherer):
+                    await self.gatherer.close()
+            finally:
+                lock.release()
 
-        except Exception as e:
-            session.fail(str(e))
-            yield {"status": "error", "message": str(e)}
+    def get_session(self, search_id):
+        return self.store.get(search_id)
 
-    def get_session(self, search_id: str) -> Optional[SearchSession]:
-        """Get a search session."""
-        return session_store.get(search_id)
-
-    def export_to_excel(self, session: SearchSession) -> bytes:
-        """Export session leads to Excel."""
+    def export_to_excel(self, session):
         return self.exporter.export(session.leads)

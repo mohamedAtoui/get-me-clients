@@ -1,74 +1,69 @@
 # Lead Finder
 
-A lead-generation tool for pharmaceutical sales in Algeria. You describe what you
-sell and who you sell to; it searches Google Maps across the 58 wilayas, cleans
-and de-duplicates the results, scores each lead, and hands back an Excel file.
+Find pharmaceutical sales leads across Algeria's wilayas, normalise contact
+details, remove likely duplicates, apply a listing-completeness score, and export
+Excel. Google Maps is the live source; Streamlit is the main interface.
 
-Built to replace manually trawling Google Maps for doctors' practices, one
-province at a time.
+## Try it without API keys
 
-![Step 2 of the wizard: choosing medical specialties and wilayas to search](docs/assets/wizard.png)
-
-> **Results:** _(add what this was used for and how many leads it produced)_
-
-## How it works
-
-Four steps, in a Streamlit wizard:
-
-1. **Describe the business** — what you sell, who your ideal client is.
-2. **Narrow it down** — pick medical specialties and wilayas. DeepSeek writes the
-   clarifying questions when a key is configured; otherwise a sensible default
-   set is used.
-3. **Search** — the Google Maps Places API is queried per specialty per wilaya
-   (`"{specialty} doctor in {city}, Algeria"`), rate limited, with progress
-   streamed back to the UI.
-4. **Results** — metrics, a sortable table, and an `.xlsx` download.
-
-**Lead scoring** is a weighted rubric in `processors/qualifier.py`: phone 25,
-reviews 20, rating 20, website 15, complete address 10, specialty 10. ≥70 is
-High, ≥40 Medium. Near-duplicate practices are collapsed with `rapidfuzz` before
-scoring, since the same clinic often appears under several names.
-
-## Run it
+Use Python 3.11 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv sync
-cp .env.example .env        # fill in the keys below
+uv sync --locked --extra dev
+uv run pytest
+uv run python -m src.lead_finder.sample --out outputs/example
+```
+
+The offline example turns three fictional listings into two exported rows and
+writes `sample.xlsx`, JSON, and a deduplication diagnostic. No provider calls.
+[Example output](examples/sample-output.json) · [Dedup diagnostic](examples/dedup-report.json)
+
+On 12 author-labelled synthetic pairs, the current matcher produces five true
+merges, five true separations, one false merge, and one missed duplicate. These
+are transparent regression cases, not measured real-world precision or recall.
+Shared switchboards and large name variations remain known weaknesses.
+
+## Search
+
+```bash
+cp .env.example .env
+# Set APP_PASSWORD and GOOGLE_MAPS_API_KEY.
 uv run streamlit run streamlit_app.py
 ```
 
-| Variable | Needed for |
-|---|---|
-| `APP_PASSWORD` | the login gate — **required**, the app is password-protected |
-| `GOOGLE_MAPS_API_KEY` | the actual search — [console.cloud.google.com](https://console.cloud.google.com) |
-| `DEEPSEEK_API_KEY` | AI-written clarifying questions; optional, falls back to defaults |
+Describe your business, select specialties/wilayas, then review the request
+estimate before starting. DeepSeek questions are optional; defaults work without
+its key. Lead scores describe listing completeness, not sales likelihood.
 
-On Streamlit Community Cloud the entry point is `streamlit_app.py` and the same
-three values go in **App settings → Secrets** (see `.streamlit/secrets.toml.example`).
+Searches save completed queries and leads to local SQLite. Keep the displayed
+search ID and use **Open saved search** to resume. An interrupted in-flight query
+may repeat, including its provider cost; completed queries are skipped.
+Use a persistent filesystem for deployments. [Resume and cost details](docs/searches.md).
 
-There is also a FastAPI surface at `src/api/main.py` (`uv run uvicorn
-src.api.main:app --reload`). It is an alternative front end — the Streamlit app
-calls the orchestrator directly and does not depend on it.
+## Requests and cost
+
+The application caps each query at three search pages and 60 detail lookups.
+Preflight shows the remaining query count and a request upper bound. Cost stays
+**unknown** unless you configure your current USD rates per 1,000 search/detail
+requests. Rates are user inputs; no live price or billing guarantee is assumed.
+
+The optional FastAPI interface runs locally:
+
+```bash
+uv run uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+```
+
+`POST /api/search/estimate` previews a search; `POST /api/search/{id}/resume`
+continues an incomplete search. API docs are at `/docs`.
 
 ## Layout
 
-```
-streamlit_app.py              the UI and the 4-step wizard
-src/lead_finder/
-  core/orchestrator.py        runs a search, streams progress
-  gatherers/google_maps.py    the only live source: Places text search + details
-  processors/                 normalise -> deduplicate (rapidfuzz) -> qualify
-  exporters/excel.py          xlsxwriter output
-  questions/                  DeepSeek question generation + default templates
-  data/algeria_wilayas.py     all 58 wilayas
-src/api/                      optional FastAPI surface
-tests/                        normaliser, deduplicator, qualifier
-```
+- `streamlit_app.py` — maintained wizard; `src/ui/app.py` forwards to it.
+- `src/lead_finder/` — gathering, durable sessions, processing, export, offline sample.
+- `src/api/` — optional local API.
+- `tests/`, `fixtures/` — processing, provider-error, resume, and labelled-pair checks.
+- `examples/`, `docs/` — fictional outputs and operating details.
 
-## Limitations
-
-- **Google Maps is the only source.** Practices with no Maps listing are invisible.
-- **Rate limited to 50 requests/minute** by default; a full 58-wilaya sweep takes
-  a while.
-- Lead quality is a heuristic over listing completeness, not a signal about the
-  practice itself.
+Only practices with Maps listings are visible. Exact phone matching can merge
+different people sharing a number; fuzzy matching can miss legitimate variants.
+The quality rubric and data coverage need review before sales use.

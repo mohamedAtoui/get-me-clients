@@ -95,8 +95,15 @@ class Deduplicator:
 
     def _is_name_duplicate(self, lead1: Lead, lead2: Lead) -> bool:
         """Check if two leads are duplicates by name."""
-        # Must be in same city/wilaya
-        if lead1.wilaya and lead2.wilaya and lead1.wilaya != lead2.wilaya:
+        # A name alone is weak identity evidence; require a shared location.
+        shared_location = False
+        for field in ("city", "wilaya"):
+            first, second = getattr(lead1, field), getattr(lead2, field)
+            if first and second:
+                if first.strip().casefold() != second.strip().casefold():
+                    return False
+                shared_location = True
+        if not shared_location:
             return False
 
         # Fuzzy name match

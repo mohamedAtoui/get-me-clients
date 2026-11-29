@@ -1,0 +1,84 @@
+{
+  "scope": "Author-labelled synthetic pairs. Fictional examples, not real practices or an external quality benchmark.",
+  "pairs": 12,
+  "counts": {
+    "true_positive": 5,
+    "false_positive": 1,
+    "true_negative": 5,
+    "false_negative": 1
+  },
+  "results": [
+    {
+      "id": "phone-format",
+      "expected_same": true,
+      "merged": true,
+      "outcome": "true_positive"
+    },
+    {
+      "id": "punctuation",
+      "expected_same": true,
+      "merged": true,
+      "outcome": "true_positive"
+    },
+    {
+      "id": "phone-plus-website",
+      "expected_same": true,
+      "merged": true,
+      "outcome": "true_positive"
+    },
+    {
+      "id": "case-and-location",
+      "expected_same": true,
+      "merged": true,
+      "outcome": "true_positive"
+    },
+    {
+      "id": "distinct-name",
+      "expected_same": false,
+      "merged": false,
+      "outcome": "true_negative"
+    },
+    {
+      "id": "different-wilaya",
+      "expected_same": false,
+      "merged": false,
+      "outcome": "true_negative"
+    },
+    {
+      "id": "different-city",
+      "expected_same": false,
+      "merged": false,
+      "outcome": "true_negative"
+    },
+    {
+      "id": "unknown-location",
+      "expected_same": false,
+      "merged": false,
+      "outcome": "true_negative"
+    },
+    {
+      "id": "shared-switchboard",
+      "expected_same": false,
+      "merged": true,
+      "outcome": "false_positive"
+    },
+    {
+      "id": "different-phone",
+      "expected_same": false,
+      "merged": false,
+      "outcome": "true_negative"
+    },
+    {
+      "id": "misspelling-too-large",
+      "expected_same": true,
+      "merged": false,
+      "outcome": "false_negative"
+    },
+    {
+      "id": "phone-local-international",
+      "expected_same": true,
+      "merged": true,
+      "outcome": "true_positive"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+[
+  {"name": "Demo North Clinic", "phone": "0555 000 001", "wilaya": "Alger", "city": "Alger", "specialty": "Cardiology", "address": "Fictional demo address, Alger", "website": "https://north.invalid", "rating": 4.5, "reviews_count": 24, "source": "synthetic_example"},
+  {"name": "Demo North Clinic", "phone": "+213555000001", "wilaya": "Alger", "city": "Alger", "specialty": "Cardiology", "source": "synthetic_example"},
+  {"name": "Demo South Dental", "wilaya": "Oran", "city": "Oran", "specialty": "Dentistry", "address": "Fictional demo address, Oran", "source": "synthetic_example"}
+]
