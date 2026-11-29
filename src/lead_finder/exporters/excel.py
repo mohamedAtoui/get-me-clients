@@ -44,7 +44,7 @@ class ExcelExporter(BaseExporter):
             Excel file as bytes
         """
         output = io.BytesIO()
-        workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+        workbook = xlsxwriter.Workbook(output, {"in_memory": True, "strings_to_formulas": False, "strings_to_urls": False})
         worksheet = workbook.add_worksheet("Leads")
 
         # Create formats

@@ -1,0 +1,17 @@
+{
+  "description": "Author-labelled synthetic pairs. Fictional examples, not real practices or an external quality benchmark.",
+  "pairs": [
+    {"id": "phone-format", "same": true, "a": {"name": "Demo North", "phone": "+213 555 000 001"}, "b": {"name": "Demo North Clinic", "phone": "+213555000001"}},
+    {"id": "punctuation", "same": true, "a": {"name": "Dr. Demo North", "wilaya": "Alger"}, "b": {"name": "Dr Demo North", "wilaya": "Alger"}},
+    {"id": "phone-plus-website", "same": true, "a": {"name": "Demo South", "phone": "+213555000002"}, "b": {"name": "Demo South", "phone": "+213555000002", "website": "https://south.invalid"}},
+    {"id": "case-and-location", "same": true, "a": {"name": "DEMO EAST", "city": "Oran"}, "b": {"name": "demo east", "city": "ORAN"}},
+    {"id": "distinct-name", "same": false, "a": {"name": "North Clinic", "wilaya": "Alger"}, "b": {"name": "South Dental", "wilaya": "Alger"}},
+    {"id": "different-wilaya", "same": false, "a": {"name": "Demo Clinic", "wilaya": "Alger"}, "b": {"name": "Demo Clinic", "wilaya": "Oran"}},
+    {"id": "different-city", "same": false, "a": {"name": "Demo Clinic", "wilaya": "Alger", "city": "East"}, "b": {"name": "Demo Clinic", "wilaya": "Alger", "city": "West"}},
+    {"id": "unknown-location", "same": false, "a": {"name": "Demo Clinic"}, "b": {"name": "Demo Clinic"}},
+    {"id": "shared-switchboard", "same": false, "a": {"name": "Demo Doctor One", "phone": "+213555000003"}, "b": {"name": "Demo Doctor Two", "phone": "+213555000003"}},
+    {"id": "different-phone", "same": false, "a": {"name": "Demo Alpha", "phone": "+213555000004", "wilaya": "Alger"}, "b": {"name": "Demo Beta", "phone": "+213555000005", "wilaya": "Alger"}},
+    {"id": "misspelling-too-large", "same": true, "a": {"name": "Demo Clinic Centre", "wilaya": "Alger"}, "b": {"name": "Centre Medical Demonstration", "wilaya": "Alger"}},
+    {"id": "phone-local-international", "same": true, "a": {"name": "Demo West", "phone": "0555 000 006"}, "b": {"name": "Demo West", "phone": "+213555000006"}}
+  ]
+}
